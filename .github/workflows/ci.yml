@@ -1,0 +1,28 @@
+name: Go CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go mod tidy -diff
+      - run: go mod verify
+      - name: Use the city database bundled with the pinned ipdb-go dependency
+        run: |
+          go mod download github.com/soulteary/ipdb-go
+          dir="$(go list -m -f '{{.Dir}}' github.com/soulteary/ipdb-go)"
+          cp "$dir/city.free.ipdb" data/ipipfree.ipdb
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go build ./...
