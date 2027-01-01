@@ -8,57 +8,53 @@
 package web
 
 import (
-	"crypto/md5"
+	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/soulteary/ip-helper/model/define"
-
 	ipInfo "github.com/soulteary/ip-helper/model/ip-info"
 )
 
-func AuthMiddleware(config *define.Config) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func AuthMiddleware(config *define.Config, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if config.Token != "" {
-			token := c.Query("token")
+			token := r.URL.Query().Get("token")
 			if token == "" {
-				token = c.GetHeader("X-Token")
+				token = r.Header.Get("X-Token")
 			}
 			if token != config.Token {
-				c.JSON(401, gin.H{"error": "无效的认证令牌"})
-				c.Abort()
+				if acceptsGzip(r) {
+					w.Header().Del("ETag")
+				}
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效的认证令牌"})
 				return
 			}
 		}
-		c.Next()
-	}
+		next.ServeHTTP(w, r)
+	})
 }
 
-func IPAnalyzerMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		ipInfo := ipInfo.AnalyzeRequestData(c)
-		c.Set("ip_info", ipInfo)
-		c.Next()
-	}
+type requestInfoKey struct{}
+
+func RequestInfo(r *http.Request) (ipInfo.Info, bool) {
+	info, ok := r.Context().Value(requestInfoKey{}).(ipInfo.Info)
+	return info, ok
 }
 
-func CacheMiddleware() gin.HandlerFunc {
-	data := []byte(time.Now().String())
-	etag := fmt.Sprintf("W/%x", md5.Sum(data))
-	return func(c *gin.Context) {
-		if strings.HasPrefix(c.Request.URL.Path, "/") {
-			c.Header("Cache-Control", "private, max-age=86400")
-			c.Header("ETag", etag)
-			if match := c.GetHeader("If-None-Match"); match != "" {
-				if strings.Contains(match, etag) {
-					c.Status(http.StatusNotModified)
-					return
-				}
-			}
-		}
-		c.Next()
-	}
+func IPAnalyzerMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), requestInfoKey{}, ipInfo.AnalyzeRequestData(r))
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func CacheMiddleware(next http.Handler) http.Handler {
+	etag := fmt.Sprintf("W/%032x", time.Now().UnixNano())
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Header().Set("ETag", etag)
+		next.ServeHTTP(w, r)
+	})
 }

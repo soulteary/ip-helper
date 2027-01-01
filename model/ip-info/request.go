@@ -8,9 +8,10 @@
 package ipInfo
 
 import (
+	"net"
+	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/soulteary/ip-helper/model/fn"
 )
 
@@ -22,12 +23,12 @@ type Info struct {
 	RealIP       string `json:"real_ip"`
 }
 
-func AnalyzeRequestData(c *gin.Context) Info {
+func AnalyzeRequestData(r *http.Request) Info {
 	var ipInfo Info
 
-	ipInfo.ClientIP = c.ClientIP()
+	ipInfo.ClientIP = clientIP(r)
 
-	forwardedFor := c.GetHeader("X-Forwarded-For")
+	forwardedFor := r.Header.Get("X-Forwarded-For")
 	if forwardedFor != "" {
 		ipInfo.ForwardedFor = forwardedFor
 		ips := strings.Split(forwardedFor, ",")
@@ -42,7 +43,7 @@ func AnalyzeRequestData(c *gin.Context) Info {
 		ipInfo.RealIP = ipInfo.ClientIP
 	}
 
-	xRealIP := c.GetHeader("X-Real-IP")
+	xRealIP := r.Header.Get("X-Real-IP")
 	if xRealIP != "" && xRealIP != ipInfo.RealIP {
 		ipInfo.IsProxy = true
 		ipInfo.ProxyIP = ipInfo.ClientIP
@@ -53,4 +54,32 @@ func AnalyzeRequestData(c *gin.Context) Info {
 		ipInfo.IsProxy = true
 	}
 	return ipInfo
+}
+
+// Preserve the existing proxy order. Each forwarded address must parse
+// before the leftmost address can be used as the client IP.
+func clientIP(r *http.Request) string {
+	host, _, _ := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	peer := net.ParseIP(host)
+	if peer == nil {
+		return ""
+	}
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP"} {
+		values := strings.Join(r.Header.Values(header), ",")
+		if values == "" {
+			continue
+		}
+		ips := strings.Split(values, ",")
+		valid := true
+		for _, ip := range ips {
+			if net.ParseIP(strings.TrimSpace(ip)) == nil {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return strings.TrimSpace(ips[0])
+		}
+	}
+	return peer.String()
 }

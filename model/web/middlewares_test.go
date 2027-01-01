@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/soulteary/ip-helper/model/define"
 	"github.com/soulteary/ip-helper/model/web"
 )
@@ -55,19 +54,8 @@ func TestAuthMiddleware(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// 设置测试环境
-			gin.SetMode(gin.TestMode)
 			w := httptest.NewRecorder()
-			_, r := gin.CreateTestContext(w)
-
-			config := &define.Config{Token: tt.configToken}
-
-			// 设置路由
-			r.Use(web.AuthMiddleware(config))
-			r.GET("/test", func(c *gin.Context) {
-				c.Status(200)
-			})
-
+			r := web.AuthMiddleware(&define.Config{Token: tt.configToken}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 			// 创建请求
 			req := httptest.NewRequest("GET", "/test", nil)
 			if tt.token != "" {
@@ -92,24 +80,14 @@ func TestAuthMiddleware(t *testing.T) {
 }
 
 func TestIPAnalyzerMiddleware(t *testing.T) {
-	// 设置测试环境
-	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
-	_, r := gin.CreateTestContext(w)
-
-	// 设置路由
-	r.Use(web.IPAnalyzerMiddleware())
-	r.GET("/test", func(c *gin.Context) {
-		ipInfo, exists := c.Get("ip_info")
-		if !exists {
-			t.Error("IPAnalyzerMiddleware() failed to set ip_info")
+	r := web.IPAnalyzerMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info, ok := web.RequestInfo(r)
+		if !ok || info.RealIP != "192.168.1.1" {
+			t.Errorf("missing or incorrect IP info: %+v", info)
 		}
-		if ipInfo == nil {
-			t.Error("IPAnalyzerMiddleware() ip_info is nil")
-		}
-		c.Status(200)
-	})
-
+		w.WriteHeader(200)
+	}))
 	// 创建请求
 	req := httptest.NewRequest("GET", "/test", nil)
 	req.Header.Set("X-Real-IP", "192.168.1.1")
@@ -125,7 +103,7 @@ func TestIPAnalyzerMiddleware(t *testing.T) {
 
 func TestCacheMiddleware(t *testing.T) {
 	// 创建一个中间件实例以确保使用相同的 ETag
-	middleware := web.CacheMiddleware()
+	r := web.CacheMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 
 	tests := []struct {
 		name       string
@@ -167,17 +145,7 @@ func TestCacheMiddleware(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// 设置测试环境
-			gin.SetMode(gin.TestMode)
 			w := httptest.NewRecorder()
-			_, r := gin.CreateTestContext(w)
-
-			// 使用同一个中间件实例
-			r.Use(middleware)
-			r.GET(tt.path, func(c *gin.Context) {
-				c.Status(200)
-			})
-
 			// 创建请求
 			req := httptest.NewRequest("GET", tt.path, nil)
 

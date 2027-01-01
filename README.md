@@ -25,7 +25,14 @@
 
 ## 快速开始
 
-TBD
+Web 服务使用 Go 标准库 `net/http`。首次运行需要准备 IP 数据库。以下命令在本地没有数据库时使用项目测试所用的免费样例。
+
+```sh
+go mod download github.com/soulteary/ipdb-go
+dbdir=$(go list -m -f '{{.Dir}}' github.com/soulteary/ipdb-go)
+test -f data/ipipfree.ipdb || cp "$dbdir/city.free.ipdb" data/ipipfree.ipdb
+go run .
+```
 
 ## 配置说明
 

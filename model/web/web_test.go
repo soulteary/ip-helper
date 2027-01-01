@@ -8,13 +8,12 @@
 package web_test
 
 import (
-	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/soulteary/ip-helper/model/define"
 	ipInfo "github.com/soulteary/ip-helper/model/ip-info"
 	"github.com/soulteary/ip-helper/model/web"
@@ -35,47 +34,36 @@ func GetIPDB() (*ipInfo.IPDB, error) {
 func TestGetClientIP(t *testing.T) {
 	tests := []struct {
 		name           string
-		setupContext   func(*gin.Context)
+		remoteAddr     string
 		inputIP        string
 		expectedIP     string
 		expectedDBInfo []string
 		expectError    bool
 	}{
 		{
-			name: "With Direct IP Input",
-			setupContext: func(c *gin.Context) {
-				// 空设置,因为直接使用输入的 IP
-			},
+			name:           "With Direct IP Input",
 			inputIP:        "1.2.3.4",
 			expectedIP:     "1.2.3.4",
 			expectedDBInfo: []string{"APNIC.NET", ""},
 			expectError:    false,
 		},
 		{
-			name: "With Direct IP Input",
-			setupContext: func(c *gin.Context) {
-				// 空设置,因为直接使用输入的 IP
-			},
+			name:           "With Direct IP Input",
 			inputIP:        "123.123.123.123",
 			expectedIP:     "123.123.123.123",
 			expectedDBInfo: []string{"中国", "北京"},
 			expectError:    false,
 		},
 		{
-			name: "With Context IP Info",
-			setupContext: func(c *gin.Context) {
-				c.Set("ip_info", ipInfo.Info{RealIP: "5.6.7.8"})
-			},
+			name:           "With Context IP Info",
+			remoteAddr:     "5.6.7.8:8080",
 			inputIP:        "",
 			expectedIP:     "5.6.7.8",
 			expectedDBInfo: []string{"德国", ""},
 			expectError:    false,
 		},
 		{
-			name: "Without IP Info",
-			setupContext: func(c *gin.Context) {
-				// 不设置 IP 信息
-			},
+			name:           "Without IP Info",
 			inputIP:        "",
 			expectedIP:     "",
 			expectedDBInfo: nil,
@@ -91,9 +79,11 @@ func TestGetClientIP(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// 创建测试环境
-			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
-			tt.setupContext(c)
+			c := httptest.NewRequest("GET", "/", nil)
+			if tt.remoteAddr != "" {
+				c.RemoteAddr = tt.remoteAddr
+				c = withRequestInfo(c)
+			}
 
 			// 执行测试
 			ip, dbInfo, err := web.GetClientIP(c, tt.inputIP, db)
@@ -110,8 +100,7 @@ func TestGetClientIP(t *testing.T) {
 			}
 			if !tt.expectError {
 				if len(dbInfo) != len(tt.expectedDBInfo) {
-					fmt.Println(dbInfo)
-					t.Errorf("Expected DB info length %d, got %d", len(tt.expectedDBInfo), len(dbInfo))
+					t.Fatalf("Expected DB info length %d, got %d", len(tt.expectedDBInfo), len(dbInfo))
 				}
 				for i := range tt.expectedDBInfo {
 					if dbInfo[i] != tt.expectedDBInfo[i] {
@@ -127,7 +116,7 @@ func TestGetClientIP(t *testing.T) {
 func TestResponse(t *testing.T) {
 	tests := []struct {
 		name         string
-		setupContext func(*gin.Context)
+		remoteAddr   string
 		config       *define.Config
 		ip           string
 		template     []byte
@@ -135,10 +124,8 @@ func TestResponse(t *testing.T) {
 		expectedCode int
 	}{
 		{
-			name: "Normal HTML Response",
-			setupContext: func(c *gin.Context) {
-				c.Set("ip_info", ipInfo.Info{RealIP: "1.2.3.4"})
-			},
+			name:       "Normal HTML Response",
+			remoteAddr: "1.2.3.4:8080",
 			config: &define.Config{
 				Debug:  false,
 				Domain: "example.com",
@@ -149,10 +136,8 @@ func TestResponse(t *testing.T) {
 			expectedCode: 200,
 		},
 		{
-			name: "Download Tool JSON Response",
-			setupContext: func(c *gin.Context) {
-				c.Set("ip_info", ipInfo.Info{RealIP: "1.2.3.4"})
-			},
+			name:       "Download Tool JSON Response",
+			remoteAddr: "1.2.3.4:8080",
 			config: &define.Config{
 				Debug:  false,
 				Domain: "example.com",
@@ -164,9 +149,6 @@ func TestResponse(t *testing.T) {
 		},
 		{
 			name: "Missing IP Info Error",
-			setupContext: func(c *gin.Context) {
-				// 不设置 IP 信息
-			},
 			config: &define.Config{
 				Debug:  false,
 				Domain: "example.com",
@@ -187,16 +169,16 @@ func TestResponse(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// 创建测试环境
 			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
 
 			// 设置请求头
-			c.Request = httptest.NewRequest("GET", "/", nil)
-			c.Request.Header.Set("User-Agent", tt.userAgent)
+			c := httptest.NewRequest("GET", "/", nil)
+			c.Header.Set("User-Agent", tt.userAgent)
 
-			tt.setupContext(c)
-
-			// 执行测试
-			web.Response(c, tt.config, db, tt.ip, tt.template)
+			if tt.remoteAddr != "" {
+				c.RemoteAddr = tt.remoteAddr
+				c = withRequestInfo(c)
+			}
+			web.Response(w, c, tt.config, db, tt.ip, tt.template)
 
 			// 验证响应状态码
 			if w.Code != tt.expectedCode {
@@ -216,4 +198,9 @@ func TestResponse(t *testing.T) {
 			}
 		})
 	}
+}
+
+func withRequestInfo(r *http.Request) *http.Request {
+	web.IPAnalyzerMiddleware(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { r = req })).ServeHTTP(httptest.NewRecorder(), r)
+	return r
 }

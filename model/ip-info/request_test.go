@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	ipInfo "github.com/soulteary/ip-helper/model/ip-info"
 )
 
@@ -100,21 +99,8 @@ func TestAnalyzeRequestData(t *testing.T) {
 		},
 	}
 
-	gin.SetMode(gin.TestMode)
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// 创建一个带有信任代理设置的路由器
-			router := gin.New()
-			router.SetTrustedProxies([]string{"0.0.0.0/0", "::/0"})
-
-			// 添加测试路由
-			router.GET("/test", func(c *gin.Context) {
-				result := ipInfo.AnalyzeRequestData(c)
-				// 将结果存储在context中以便后续检查
-				c.Set("result", result)
-			})
-
 			// 创建请求
 			req := httptest.NewRequest("GET", "/test", nil)
 			req.RemoteAddr = tt.remoteAddr
@@ -124,19 +110,7 @@ func TestAnalyzeRequestData(t *testing.T) {
 				req.Header.Set(key, value)
 			}
 
-			// 创建响应记录器
-			w := httptest.NewRecorder()
-
-			// 执行请求
-			router.ServeHTTP(w, req)
-
-			// 创建新的context来获取结果
-			c, _ := gin.CreateTestContext(w)
-			c.Request = req
-
-			// 直接调用被测试的函数
-			got := ipInfo.AnalyzeRequestData(c)
-
+			got := ipInfo.AnalyzeRequestData(req)
 			// 验证结果
 			if got.ClientIP != tt.want.ClientIP {
 				t.Errorf("ClientIP = %v, want %v", got.ClientIP, tt.want.ClientIP)
